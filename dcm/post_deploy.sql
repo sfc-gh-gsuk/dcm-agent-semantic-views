@@ -25,7 +25,7 @@ tool_resources:
     semantic_view: DCM_DEMO.SALES_AI<% env_suffix %>.SALES_SV
     execution_environment:
       type: warehouse
-      warehouse: AICOLLEGE
+      warehouse: COMPUTE_WH
 $$;
 TRUNCATE TABLE DCM_DEMO.SALES_AI<% env_suffix %>.SALES;
 INSERT INTO DCM_DEMO.SALES_AI<% env_suffix %>.SALES VALUES

@@ -15,4 +15,4 @@ tool_resources:
     semantic_view: DCM_DEMO.SALES_AI_DEV.SALES_SV
     execution_environment:
       type: warehouse
-      warehouse: AICOLLEGE
+      warehouse: COMPUTE_WH

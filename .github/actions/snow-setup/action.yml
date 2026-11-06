@@ -22,7 +22,7 @@ runs:
         account = "${SNOWFLAKE_ACCOUNT}"
         user = "${SNOWFLAKE_USER}"
         role = "DCM_DEPLOYER"
-        warehouse = "AICOLLEGE"
+        warehouse = "COMPUTE_WH"
         authenticator = "SNOWFLAKE_JWT"
         private_key_file = "$HOME/.snowflake/rsa_key.p8"
         EOF
