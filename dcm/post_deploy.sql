@@ -3,30 +3,6 @@
 --   snow sql -f dcm/post_deploy.sql -D env_suffix=_DEV   (DEV)
 --   snow sql -f dcm/post_deploy.sql -D env_suffix=       (PROD)
 
--- FALLBACK while DEFINE AGENT is not enabled on this account (see sources/definitions/agent.sql).
--- Keep in sync with agents/sales_agent_<env>.yaml.
-CREATE OR REPLACE AGENT DCM_DEMO.SALES_AI<% env_suffix %>.SALES_AGENT
-  COMMENT = 'Demo sales agent (spec mirrors agents/sales_agent_<env>.yaml)'
-  FROM SPECIFICATION $$
-models:
-  orchestration: auto
-instructions:
-  response: "Answer concisely and include the numbers you used. Revenue is in USD."
-  orchestration: "Use the sales_analyst tool for any question about orders, revenue, units, regions or products. Politely decline questions unrelated to sales."
-  sample_questions:
-    - question: "What is total revenue by region?"
-tools:
-  - tool_spec:
-      type: cortex_analyst_text_to_sql
-      name: sales_analyst
-      description: "Queries demo sales orders (revenue, units, order count) by region, product and date."
-tool_resources:
-  sales_analyst:
-    semantic_view: DCM_DEMO.SALES_AI<% env_suffix %>.SALES_SV
-    execution_environment:
-      type: warehouse
-      warehouse: COMPUTE_WH
-$$;
 TRUNCATE TABLE DCM_DEMO.SALES_AI<% env_suffix %>.SALES;
 INSERT INTO DCM_DEMO.SALES_AI<% env_suffix %>.SALES VALUES
   (1, '2026-01-05', 'WEST', 'Widget', 10, 1000.00),

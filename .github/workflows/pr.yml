@@ -1,4 +1,5 @@
-# PR checks: analyze -> plan (DEV + PROD preview) -> deploy DEV -> seed -> agent evals.
+# PR checks: Studio YAML sync -> analyze -> plan (DEV + PROD preview) -> deploy DEV -> seed
+# -> agents -> VQR check -> agent evals.
 # Branch protection on main should require this workflow to pass before merge.
 name: PR - DCM validate, deploy DEV, eval
 
@@ -11,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write          # sync step pushes generated DCM files back to the PR branch
   pull-requests: write
 
 env:
@@ -25,16 +26,44 @@ jobs:
   validate-deploy-eval:
     runs-on: ubuntu-latest
     steps:
+      # PAT (not GITHUB_TOKEN) so the bot commit triggers a fresh run of this workflow
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+          token: ${{ secrets.SFE_BOT_TOKEN }}
       - uses: ./.github/actions/snow-setup
 
+      - name: Sync Studio YAML -> DCM definitions
+        id: sync
+        run: |
+          python ci/sync_studio.py --base origin/main --report sync.md
+          if [ -n "$(git status --porcelain -- dcm)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add dcm
+            git commit -m "chore: sync cortex_project -> DCM definitions"
+            git push
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Comment sync result on PR
+        if: hashFiles('sync.md') != ''
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: studio-sync
+          path: sync.md
+
+      # The pushed commit starts a new run; the rest of this run is skipped.
       - name: Analyze (DEV + PROD)
+        if: steps.sync.outputs.pushed != 'true'
         working-directory: dcm
         run: |
           snow dcm raw-analyze -c ci --target DEV
           snow dcm raw-analyze -c ci --target PROD
 
       - name: Plan DEV and preview PROD
+        if: steps.sync.outputs.pushed != 'true'
         working-directory: dcm
         run: |
           {
@@ -48,17 +77,29 @@ jobs:
           cat ../plan.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment plan on PR
+        if: steps.sync.outputs.pushed != 'true'
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: dcm-plan
           path: plan.md
 
       - name: Deploy DEV
+        if: steps.sync.outputs.pushed != 'true'
         working-directory: dcm
         run: snow dcm deploy -c ci --target DEV --alias "pr-${{ github.event.number }}-${GITHUB_SHA::7}"
 
-      - name: Post-deploy DEV (agent + seed data + eval questions)
+      - name: Post-deploy DEV (seed data + eval questions)
+        if: steps.sync.outputs.pushed != 'true'
         run: snow sql -c ci -f dcm/post_deploy.sql -D env_suffix=_DEV
 
+      - name: Agents DEV (alter in place; create if missing)
+        if: steps.sync.outputs.pushed != 'true'
+        run: python ci/deploy_agents.py --env-suffix=_DEV --comment "pr-${{ github.event.number }}-${GITHUB_SHA::7}"
+
+      - name: Verified query check (gate)
+        if: steps.sync.outputs.pushed != 'true'
+        run: python ci/check_vqrs.py --schema DCM_DEMO.SALES_AI_DEV
+
       - name: Agent evals (gate)
+        if: steps.sync.outputs.pushed != 'true'
         run: python ci/run_evals.py --run-name "pr_${{ github.event.number }}_${GITHUB_SHA::7}"
