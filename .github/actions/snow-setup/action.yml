@@ -9,7 +9,7 @@ runs:
       with:
         python-version: '3.11'
     - shell: bash
-      run: pip install "snowflake-cli>=3.17" snowflake-connector-python
+      run: pip install "snowflake-cli>=3.17" snowflake-connector-python pyyaml
     - shell: bash
       env:
         SNOWFLAKE_PRIVATE_KEY: ${{ env.SNOWFLAKE_PRIVATE_KEY }}

@@ -1,7 +1,7 @@
 # DCM build artifacts
 dcm/out/
 # Scratch files from the Cortex Code agent-studio eval tool (resolved config lives in evals/)
-cortex_project/
+#cortex_project --commented out as I want to include these for studio yaml files to be saved
 # Never commit keys
 *.p8
 *.pem
