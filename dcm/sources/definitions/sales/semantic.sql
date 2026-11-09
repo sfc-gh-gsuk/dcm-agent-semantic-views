@@ -15,7 +15,7 @@ DEFINE SEMANTIC VIEW DCM_DEMO.SALES_AI{{env_suffix}}.SALES_SV
 		SALES.AVERAGE_REVENUE as avg(REVENUE_FACT),
 		SALES.ORDER_COUNT as COUNT(sales.ORDER_ID),
 		SALES.TOTAL_REVENUE as SUM(sales.REVENUE_FACT) comment='Total revenue in USD',
-		SALES.TOTAL_UNITS as SUM(sales.UNITS_FACT)
+		SALES.TOTAL_UNITS as SUM(sales.UNITS_FACT) comment='number of total units'
 	)
 	comment='Demo sales semantic view managed by DCM'
 	ai_verified_queries (
