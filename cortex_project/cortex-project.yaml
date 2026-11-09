@@ -1,0 +1,7 @@
+version: 1
+artifacts:
+  - path: SALES_SV.sv.yaml
+    type: semantic_view
+    targets:
+      default:
+        object: DCM_DEMO.SALES_AI_DEV.SALES_SV

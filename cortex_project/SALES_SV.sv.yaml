@@ -1,0 +1,62 @@
+name: SALES_SV
+description: Demo sales semantic view managed by DCM
+tables:
+  - name: SALES
+    synonyms:
+      - orders
+      - transactions
+    description: One row per order
+    base_table:
+      database: DCM_DEMO
+      schema: SALES_AI_DEV
+      table: SALES
+    primary_key:
+      columns:
+        - ORDER_ID
+    dimensions:
+      - name: ORDER_DATE
+        description: Date the order was placed
+        expr: sales.ORDER_DATE
+        data_type: DATE
+        access_modifier: public_access
+      - name: PRODUCT
+        synonyms:
+          - item
+          - sku
+        expr: sales.PRODUCT
+        data_type: VARCHAR(16777216)
+        access_modifier: public_access
+      - name: REGION
+        synonyms:
+          - territory
+        expr: sales.REGION
+        data_type: VARCHAR(16777216)
+        access_modifier: public_access
+    facts:
+      - name: REVENUE_FACT
+        expr: sales.REVENUE
+        data_type: "NUMBER(12,2)"
+        access_modifier: public_access
+      - name: UNITS_FACT
+        expr: sales.UNITS
+        data_type: "NUMBER(38,0)"
+        access_modifier: public_access
+    metrics:
+      - name: AVERAGE_REVENUE
+        expr: avg(REVENUE_FACT)
+        access_modifier: public_access
+      - name: ORDER_COUNT
+        expr: COUNT(sales.ORDER_ID)
+        access_modifier: public_access
+      - name: TOTAL_REVENUE
+        description: Total revenue in USD
+        expr: SUM(sales.REVENUE_FACT)
+        access_modifier: public_access
+      - name: TOTAL_UNITS
+        expr: SUM(sales.UNITS_FACT)
+        access_modifier: public_access
+verified_queries:
+  - name: REVENUE_BY_REGION
+    sql: SELECT * FROM SEMANTIC_VIEW(DCM_DEMO.SALES_AI_DEV.SALES_SV METRICS sales.TOTAL_REVENUE DIMENSIONS sales.REGION) ORDER BY total_revenue DESC
+    question: What is total revenue by region?
+    use_as_onboarding_question: true
