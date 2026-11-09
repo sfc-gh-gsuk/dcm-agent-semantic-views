@@ -53,6 +53,7 @@ tables:
         expr: SUM(sales.REVENUE_FACT)
         access_modifier: public_access
       - name: TOTAL_UNITS
+        description: number of total units
         expr: SUM(sales.UNITS_FACT)
         access_modifier: public_access
 verified_queries:
