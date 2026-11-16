@@ -56,6 +56,8 @@ tables:
         description: number of total units
         expr: SUM(sales.UNITS_FACT)
         access_modifier: public_access
+module_custom_instructions:
+  sql_generation: always use CTEs for readability
 verified_queries:
   - name: REVENUE_BY_REGION
     sql: SELECT * FROM SEMANTIC_VIEW(DCM_DEMO.SALES_AI_DEV.SALES_SV METRICS sales.TOTAL_REVENUE DIMENSIONS sales.REGION) ORDER BY total_revenue DESC
