@@ -87,7 +87,8 @@ jobs:
       - name: Deploy DEV
         if: steps.sync.outputs.pushed != 'true'
         working-directory: dcm
-        run: snow dcm deploy -c ci --target DEV --alias "pr-${{ github.event.number }}-${GITHUB_SHA::7}"
+        # attempt suffix: DCM aliases and eval run names must be unique, so re-runs need a new one
+        run: snow dcm deploy -c ci --target DEV --alias "pr-${{ github.event.number }}-${GITHUB_SHA::7}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Post-deploy DEV (seed data + eval questions)
         if: steps.sync.outputs.pushed != 'true'
@@ -103,4 +104,4 @@ jobs:
 
       - name: Agent evals (gate)
         if: steps.sync.outputs.pushed != 'true'
-        run: python ci/run_evals.py --run-name "pr_${{ github.event.number }}_${GITHUB_SHA::7}"
+        run: python ci/run_evals.py --run-name "pr_${{ github.event.number }}_${GITHUB_SHA::7}_${GITHUB_RUN_ATTEMPT}"
