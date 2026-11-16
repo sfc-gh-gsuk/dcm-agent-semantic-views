@@ -18,6 +18,7 @@ DEFINE SEMANTIC VIEW DCM_DEMO.SALES_AI{{env_suffix}}.SALES_SV
 		SALES.TOTAL_UNITS as SUM(sales.UNITS_FACT) comment='number of total units'
 	)
 	comment='Demo sales semantic view managed by DCM'
+	ai_sql_generation 'always use CTEs for readability'
 	ai_verified_queries (
 		REVENUE_BY_REGION AS ( 
 QUESTION 'What is total revenue by region?' 
