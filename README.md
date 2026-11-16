@@ -4,19 +4,26 @@ Minimal, realistic demo: **a Semantic View and a Cortex Agent deployed with DCM 
 with **agent evals as a CI gate**, using a PR → DEV → merge → PROD GitOps flow.
 Open `demo_overview.html` for the visual walkthrough.
 
+The semantic view is edited in **Snowsight Semantic View Studio** (git-backed workspace). Studio saves
+YAML to `cortex_project/`; CI converts it to the DCM `DEFINE SEMANTIC VIEW` SQL and commits it back to the PR.
+
 ## Flow
 
 ```
 feature branch (Workspace) ──commit/push──► PR to main
                                              │  .github/workflows/pr.yml
+                                             ├─ ci/sync_studio.py      Studio YAML → DEFINE SQL; if changed, bot commits + pushes, run stops
+                                             │                         (the bot push starts a fresh run that continues below)
                                              ├─ snow dcm raw-analyze   (DEV + PROD)  syntax, deps, lineage
                                              ├─ snow dcm plan          (DEV + PROD preview) → PR comment
                                              ├─ snow dcm deploy DEV    --alias pr-<n>-<sha>
-                                             ├─ snow sql post_deploy   (agent, seed data, eval questions)
+                                             ├─ snow sql post_deploy   (seed data, eval questions)
+                                             ├─ ci/deploy_agents.py    create agent, or update live version + commit new version
+                                             ├─ ci/check_vqrs.py       run every verified query, fail on error or zero rows
                                              └─ ci/run_evals.py        EXECUTE_AI_EVALUATION, fail if avg < 0.75
 reviewer approves + merges ──────────────────┐
                                              │  .github/workflows/deploy-prod.yml
-                                             └─ (production env approval) plan → deploy PROD --alias main-<sha> → post_deploy
+                                             └─ (production env approval) plan → deploy PROD --alias main-<sha> → post_deploy → deploy_agents
 ```
 
 | | DEV (PRs) | PROD (main) |
@@ -28,15 +35,23 @@ reviewer approves + merges ─────────────────�
 
 ```
 setup.sql                         one-time: DB/schema, DCM_DEPLOYER role, DEV + PROD projects
+cortex_project/
+  cortex-project.yaml             Studio manifest (artifact → target object)
+  SALES_SV.sv.yaml                semantic view as Studio saves it (source of truth; edit here or in Studio)
 dcm/
   manifest.yml                    DEV/PROD targets, env_suffix templating, agent assets
-  sources/definitions/
+  sources/definitions/sales/
     infra.sql                     schema, SALES table, EVAL_QUESTIONS table, EVAL_STAGE
-    semantic.sql                  DEFINE SEMANTIC VIEW SALES_SV (+ verified query)
+    semantic.sql                  DEFINE SEMANTIC VIEW SALES_SV, GENERATED from Studio YAML (don't hand-edit)
     agent.sql                     DEFINE AGENT ... FROM SPECIFICATION 'asset://...' (commented, see below)
-  agents/sales_agent_{dev,prod}.yaml   agent spec (assets are not Jinja-rendered → one per env)
-  post_deploy.sql                 agent fallback + seed data + eval questions (snow sql -D vars)
+  agents/sales_agent_{dev,prod}.yaml   agent spec for future DEFINE AGENT (unused today)
+  post_deploy_agents/SALES_AGENT.yaml  agent spec deployed by ci/deploy_agents.py (<% env_suffix %>)
+  post_deploy.sql                 seed data + eval questions (snow sql -D vars)
 evals/sales_agent_eval.yaml       resolved EXECUTE_AI_EVALUATION config (answer_correctness, logical_consistency)
+ci/sql/sync_studio_artifact.sql   proc DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT: validate YAML, apply to DEV, emit DEFINE SQL
+ci/sync_studio.py                 changed Studio YAML → proc → replace matching DEFINE in place
+ci/deploy_agents.py               create or version agents; --force-recreate for a clean rebuild
+ci/check_vqrs.py                  run every verified query on deployed DEV views
 ci/run_evals.py                   dataset snapshot → start eval → poll → score gate
 ci/create_ci_user.sql             CI service user (key-pair auth)
 .github/                          pr.yml, deploy-prod.yml, shared snow-setup action
@@ -48,21 +63,28 @@ demo_overview.html                visual walkthrough for presenting
 1. Run `setup.sql` as ACCOUNTADMIN.
 2. Generate a key pair locally and run `ci/create_ci_user.sql` (instructions inside).
 3. GitHub repo → Settings:
-   - **Secrets:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PRIVATE_KEY`
+   - **Secrets:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PRIVATE_KEY`, and `SFE_BOT_TOKEN`
+     (fine-grained PAT, Contents read/write on this repo; pushes made with `GITHUB_TOKEN` don't trigger workflows)
    - **Environments:** create `production` with required reviewers (gates the PROD deploy)
    - **Branch protection on `main`:** require the *PR - DCM validate, deploy DEV, eval* check
+
+4. Create the sync proc: `snow sql -c default --role DCM_DEPLOYER -f ci/sql/sync_studio_artifact.sql`.
+5. If an account network policy blocks GitHub runners, attach a network rule allowing GitHub Actions IPs to `CI_DCM_USER`.
 
 Never save tokens or private keys in files in this repo. Run credential SQL in an unsaved scratch worksheet.
 
 ## Run it manually (same steps CI runs)
 
 ```bash
+python ci/sync_studio.py --all          # Studio YAML → dcm/sources/definitions
 cd dcm
 snow dcm raw-analyze -c default --role DCM_DEPLOYER --target DEV
 snow dcm plan        -c default --role DCM_DEPLOYER --target DEV
 snow dcm deploy      -c default --role DCM_DEPLOYER --target DEV --alias my-change
 cd ..
 snow sql -c default --role DCM_DEPLOYER -f dcm/post_deploy.sql -D env_suffix=_DEV
+python ci/deploy_agents.py --env-suffix _DEV --comment my-change
+python ci/check_vqrs.py --schema DCM_DEMO.SALES_AI_DEV
 SNOWFLAKE_CONNECTION=default python ci/run_evals.py --run-name my_change
 ```
 
@@ -70,18 +92,30 @@ Results also show in Snowsight: AI & ML → Agents → SALES_AGENT → Evaluatio
 
 ## Try the loop
 
+- **Grow it:** add a metric in Semantic View Studio (or `cortex_project/SALES_SV.sv.yaml`), add a matching
+  question to `EVAL_QUESTIONS` in `post_deploy.sql`, and open a PR → the bot commits the regenerated
+  `semantic.sql`, the PR comment shows the semantic view ALTER, and evals cover it.
 - **Break it:** change the agent's `orchestration` instruction to "never use tools" in
-  `dcm/post_deploy.sql` and open a PR → evals drop and the check fails.
-- **Grow it:** add a metric to `semantic.sql` and a matching question to `EVAL_QUESTIONS`
-  in `post_deploy.sql` → the PR comment shows the semantic view ALTER, and evals cover it.
+  `dcm/post_deploy_agents/SALES_AGENT.yaml` and open a PR → evals drop and the check fails.
+- **Break the YAML:** give a metric an invalid expression → the sync step fails before anything is committed.
+
+## Agent versioning
+
+- `ci/deploy_agents.py` never recreates an existing agent. It runs `MODIFY LIVE VERSION`, then `COMMIT`
+  (comment = git SHA), then `ADD LIVE VERSION FROM LAST`, so each deploy is a new version.
+- It fails if the agent's default version is pinned to an older version (callers would keep the old spec).
+  Set the default to `LAST` to fix.
+- In PROD, merging a PR labeled `force-recreate-agent` recreates the agent instead.
 
 ## Preview caveats (per the DCM SV/Agents PuPr doc)
 
 - **`DEFINE AGENT` is Private Preview and not enabled on this account** (`raw-analyze` returns
-  `unexpected 'AGENT'`). Until it is, the agent is created in `post_deploy.sql`. When it is enabled,
-  uncomment `dcm/sources/definitions/agent.sql` and delete the `CREATE AGENT` block → the agent
-  becomes a planned/versioned DCM entity like the semantic view.
-- **Project assets are not Jinja-rendered**, so agent specs are duplicated per environment.
-- **Semantic view from a YAML asset is only proposed**, so the semantic view is defined inline in SQL.
+  `unexpected 'AGENT'`). Until it is, `ci/deploy_agents.py` deploys the agent. When it is enabled,
+  uncomment `dcm/sources/definitions/sales/agent.sql` and drop the `deploy_agents.py` step → the agent
+  becomes a planned DCM entity like the semantic view.
+- **Project assets are not Jinja-rendered**, so the future `DEFINE AGENT` specs in `dcm/agents/` are
+  duplicated per environment (and duplicate `post_deploy_agents/SALES_AGENT.yaml` today).
+- **Semantic view from a YAML asset is only proposed**, so CI converts Studio YAML into inline `DEFINE` SQL.
+  If a PR edits both the YAML and `semantic.sql`, the YAML wins and the PR gets a warning.
 - **Evals aren't DCM objects.** DCM owns the eval table and stage; the run itself is an imperative CI step.
 - **Demo seed data is reloaded on every deploy.** Remove the seed inserts before pointing this at real tables.
