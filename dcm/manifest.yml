@@ -18,6 +18,9 @@ templating:
   defaults:
     env_suffix: '_DEV'
     warehouse: 'COMPUTE_WH'
+    # Team scope: CI scripts (ci/scope.py) only touch <database>.<schema_base><env_suffix>
+    database: 'DCM_DEMO'
+    schema_base: 'SALES_AI'
   configurations:
     DEV:
       env_suffix: '_DEV'

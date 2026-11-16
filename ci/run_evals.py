@@ -15,7 +15,10 @@ import time
 
 import snowflake.connector
 
-DB, SCHEMA, AGENT = "DCM_DEMO", "SALES_AI_DEV", "SALES_AGENT"
+import scope
+
+DB, SCHEMA = scope.schema("DEV").split(".")
+AGENT = "SALES_AGENT"
 STAGE = f"{DB}.{SCHEMA}.EVAL_STAGE"
 CONFIG_TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "evals", "sales_agent_eval.yaml")
 TERMINAL = {"COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED"}

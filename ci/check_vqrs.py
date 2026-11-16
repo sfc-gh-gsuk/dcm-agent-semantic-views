@@ -12,10 +12,12 @@ import sys
 import snowflake.connector
 import yaml
 
+import scope
+
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--schema", default="DCM_DEMO.SALES_AI_DEV")
+    p.add_argument("--schema", default=scope.schema("DEV"))
     args = p.parse_args()
 
     conn = snowflake.connector.connect(
