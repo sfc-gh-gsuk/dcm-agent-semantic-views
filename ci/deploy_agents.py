@@ -2,9 +2,11 @@
 
 Existing agent  -> ALTER AGENT ... MODIFY LIVE VERSION SET SPECIFICATION (full replace),
                    then COMMIT (new immutable VERSION$N, comment = --comment) and
-                   ADD LIVE VERSION FROM LAST. Unversioned callers get DEFAULT, which
-                   follows the newest commit unless pinned; a pinned DEFAULT fails the
-                   deploy instead of silently serving the old spec.
+                   ADD LIVE VERSION FROM LAST. Skipped if the spec equals the LAST version.
+                   Unversioned callers get DEFAULT. A pinned DEFAULT (e.g. from publishing
+                   in Snowsight) is reset to 'LAST' in DEV, because ci/capture_dev_agents.py
+                   already captured the UI edit; in PROD it fails the deploy instead of
+                   silently serving the old spec.
                    Roll back with: ALTER AGENT <fqn> SET DEFAULT_VERSION = 'VERSION$N'
 Missing agent, or --force-recreate -> CREATE OR REPLACE AGENT.
 
@@ -18,16 +20,41 @@ import os
 import sys
 
 import snowflake.connector
+import yaml
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-AGENTS_DIR = os.path.join(ROOT, "dcm", "post_deploy_agents")
-DB, SCHEMA_BASE = "DCM_DEMO", "SALES_AI"
+import scope
+from capture_dev_agents import prune, versions
+
+AGENTS_DIR = os.path.join(scope.ROOT, "dcm", "post_deploy_agents")
 PLACEHOLDER = "<% env_suffix %>"
 
 
 def describe(cur, fqn):
     cur.execute(f"DESCRIBE AGENT {fqn}")
     return dict(zip([c[0] for c in cur.description], cur.fetchone()))
+
+
+def unchanged(cur, fqn, spec):
+    """True if the spec equals the LAST committed version and LIVE has no other edits."""
+    live, named = versions(cur, fqn)
+    if not named:
+        return False
+    want = prune(yaml.safe_load(spec) or {})
+    return (prune(json.loads(named[-1]["agent_spec"])) == want
+            and (live is None or prune(json.loads(live["agent_spec"])) == want))
+
+
+def check_default(cur, fqn, is_dev):
+    aliases = json.loads(describe(cur, fqn)["aliases"] or "{}")
+    if aliases.get("DEFAULT") == aliases.get("LAST"):
+        return ""
+    if is_dev:
+        cur.execute(f"ALTER AGENT {fqn} SET DEFAULT_VERSION = 'LAST'")
+        return f"; DEFAULT was pinned to {aliases.get('DEFAULT')}, reset to LAST"
+    raise SystemExit(
+        f"{fqn}: LAST is {aliases.get('LAST')} but DEFAULT is pinned to {aliases.get('DEFAULT')}, "
+        f"so callers still get the old spec. Promote with: "
+        f"ALTER AGENT {fqn} SET DEFAULT_VERSION = 'LAST'")
 
 
 def alter_and_commit(cur, fqn, spec, comment):
@@ -40,14 +67,7 @@ def alter_and_commit(cur, fqn, spec, comment):
         cur.execute(modify)
     cur.execute(f"ALTER AGENT {fqn} COMMIT COMMENT = %s", (comment,))
     cur.execute(f"ALTER AGENT {fqn} ADD LIVE VERSION FROM LAST")
-
-    aliases = json.loads(describe(cur, fqn)["aliases"] or "{}")
-    if aliases.get("DEFAULT") != aliases.get("LAST"):
-        raise SystemExit(
-            f"{fqn}: committed {aliases.get('LAST')} but DEFAULT is pinned to {aliases.get('DEFAULT')}, "
-            f"so callers still get the old spec. Promote with: "
-            f"ALTER AGENT {fqn} SET DEFAULT_VERSION = '{aliases.get('LAST')}'")
-    return aliases.get("LAST")
+    return json.loads(describe(cur, fqn)["aliases"] or "{}").get("LAST")
 
 
 def main() -> int:
@@ -56,7 +76,8 @@ def main() -> int:
     p.add_argument("--force-recreate", action="store_true")
     p.add_argument("--comment", default="ci/deploy_agents.py", help="commit comment, e.g. git sha")
     args = p.parse_args()
-    schema = f"{SCHEMA_BASE}{args.env_suffix}"
+    is_dev = args.env_suffix == scope.env_suffix("DEV")
+    schema = f"{scope.database()}.{scope.schema_base()}{args.env_suffix}"
 
     files = sorted(glob.glob(os.path.join(AGENTS_DIR, "*.yaml")))
     if not files:
@@ -70,17 +91,20 @@ def main() -> int:
     cur = conn.cursor()
     for path in files:
         name = os.path.splitext(os.path.basename(path))[0].upper()
-        fqn = f"{DB}.{schema}.{name}"
+        fqn = f"{schema}.{name}"
         with open(path) as f:
             spec = f.read().replace(PLACEHOLDER, args.env_suffix)
         if "$$" in spec:
             raise SystemExit(f"{path}: spec must not contain $$")
 
-        cur.execute(f"SHOW AGENTS LIKE %s IN SCHEMA {DB}.{schema}", (name,))
+        cur.execute(f"SHOW AGENTS LIKE %s IN SCHEMA {schema}", (name,))
         exists = cur.fetchone() is not None
         if exists and not args.force_recreate:
-            version = alter_and_commit(cur, fqn, spec, args.comment)
-            action = f"altered, committed {version}"
+            if unchanged(cur, fqn, spec):
+                action = "unchanged, no new version"
+            else:
+                action = f"altered, committed {alter_and_commit(cur, fqn, spec, args.comment)}"
+            action += check_default(cur, fqn, is_dev)
         else:
             cur.execute(f"CREATE OR REPLACE AGENT {fqn} "
                         f"COMMENT = 'Managed by ci/deploy_agents.py from dcm/post_deploy_agents/{os.path.basename(path)}' "
