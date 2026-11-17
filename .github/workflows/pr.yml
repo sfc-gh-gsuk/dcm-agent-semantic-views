@@ -1,4 +1,4 @@
-# PR checks: Studio YAML sync + DEV agent capture -> analyze -> plan (DEV + PROD preview)
+# PR checks: Studio YAML sync -> analyze -> plan (DEV + PROD preview)
 # -> deploy DEV -> seed -> agents -> VQR check -> agent evals.
 # Branch protection on main should require this workflow to pass before merge.
 name: PR - DCM validate, deploy DEV, eval
@@ -34,16 +34,15 @@ jobs:
           token: ${{ secrets.SFE_BOT_TOKEN }}
       - uses: ./.github/actions/snow-setup
 
-      - name: Sync Studio YAML + capture DEV agent UI edits
+      - name: Sync Studio YAML -> DCM definitions
         id: sync
         run: |
           python ci/sync_studio.py --base origin/main --report sync.md
-          python ci/capture_dev_agents.py --base origin/main --report sync.md
           if [ -n "$(git status --porcelain -- dcm)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add dcm
-            git commit -m "chore: sync cortex_project + DEV agent edits -> DCM definitions"
+            git commit -m "chore: sync cortex_project -> DCM definitions"
             git push
             echo "pushed=true" >> "$GITHUB_OUTPUT"
           fi
