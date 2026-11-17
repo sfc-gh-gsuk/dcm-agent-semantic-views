@@ -1,6 +1,6 @@
 version: 1
 artifacts:
-  - path: SALES_SV.sv.yaml
+  - path: semantic_views/SALES_SV.sv.yaml
     type: semantic_view
     targets:
       default:

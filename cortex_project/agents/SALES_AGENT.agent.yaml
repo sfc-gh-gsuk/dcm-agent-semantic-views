@@ -1,0 +1,26 @@
+# Exported from DCM_DEMO.SALES_AI_DEV.SALES_AGENT (live version VERSION$8) on 2026-11-17
+models:
+  orchestration: kimi-k3
+
+orchestration: {}
+
+instructions:
+  response: "Answer concisely and include the numbers you used. Revenue is in USD."
+  orchestration: "Use the sales_analyst tool for any question about orders, revenue, units, regions or products. Politely decline questions unrelated to sales."
+  sample_questions:
+    - question: "What is total revenue by region?"
+
+tools:
+  - tool_spec:
+      type: cortex_analyst_text_to_sql
+      name: sales_analyst
+      description: "Queries demo sales orders (revenue, units, order count) by region, product and date."
+
+skills: []
+
+tool_resources:
+  sales_analyst:
+    execution_environment:
+      type: warehouse
+      warehouse: COMPUTE_WH
+    semantic_view: DCM_DEMO.SALES_AI_DEV.SALES_SV
