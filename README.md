@@ -6,8 +6,9 @@ Open `demo_overview.html` for the visual walkthrough.
 
 The semantic view is edited in **Snowsight Semantic View Studio** (git-backed workspace). Studio saves
 YAML to `cortex_project/`; CI converts it to the DCM `DEFINE SEMANTIC VIEW` SQL and commits it back to the PR.
-The agent is edited directly on the DEV agent in Snowsight (Agent Studio); CI captures the edit into
-`dcm/post_deploy_agents/` and commits it back to the PR, so the merge promotes it to PROD.
+The agent is edited in Agent Studio in the same git-backed workspace and committed to `cortex_project/`
+(`type: agent` in `cortex-project.yaml`); CI converts it to `dcm/post_deploy_agents/<NAME>.yaml`.
+CI only deploys what is committed to the repo; it never reads edits back from Snowflake.
 
 **Scope:** each repo is one team's. CI only reads or changes objects in the schema set in `dcm/manifest.yml`
 (`templating.defaults.database` + `schema_base`, plus each target's `env_suffix`), never the whole account.
@@ -17,9 +18,8 @@ The agent is edited directly on the DEV agent in Snowsight (Agent Studio); CI ca
 ```
 feature branch (Workspace) ──commit/push──► PR to main
                                              │  .github/workflows/pr.yml
-                                             ├─ ci/sync_studio.py      Studio YAML → DEFINE SQL
-                                             ├─ ci/capture_dev_agents.py  DEV agent UI edits → post_deploy_agents/*.yaml
-                                             │                         if either changed a file: bot commits + pushes, run stops
+                                             ├─ ci/sync_studio.py      Studio YAML (semantic views + agents) → DCM files
+                                             │                         if it changed a file: bot commits + pushes, run stops
                                              │                         (the bot push starts a fresh run that continues below)
                                              ├─ snow dcm raw-analyze   (DEV + PROD)  syntax, deps, lineage
                                              ├─ snow dcm plan          (DEV + PROD preview) → PR comment
@@ -57,8 +57,7 @@ dcm/
 evals/sales_agent_eval.yaml       resolved EXECUTE_AI_EVALUATION config (answer_correctness, logical_consistency)
 ci/sql/sync_studio_artifact.sql   proc DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT: validate YAML, apply to DEV, emit DEFINE SQL
 ci/scope.py                       reads the team scope from dcm/manifest.yml for the other scripts
-ci/sync_studio.py                 changed Studio YAML → proc → replace matching DEFINE in place
-ci/capture_dev_agents.py          UI edits to DEV agents → dcm/post_deploy_agents/<NAME>.yaml
+ci/sync_studio.py                 changed Studio YAML → proc → replace matching DEFINE / agent YAML in place
 ci/deploy_agents.py               create or version agents; --force-recreate for a clean rebuild
 ci/check_vqrs.py                  run every verified query on deployed DEV views
 ci/run_evals.py                   dataset snapshot → start eval → poll → score gate
@@ -85,8 +84,7 @@ Never save tokens or private keys in files in this repo. Run credential SQL in a
 ## Run it manually (same steps CI runs)
 
 ```bash
-python ci/sync_studio.py --all          # Studio YAML → dcm/sources/definitions
-python ci/capture_dev_agents.py         # DEV agent UI edits → dcm/post_deploy_agents
+python ci/sync_studio.py --all          # Studio YAML → dcm/sources/definitions + dcm/post_deploy_agents
 cd dcm
 snow dcm raw-analyze -c default --role DCM_DEPLOYER --target DEV
 snow dcm plan        -c default --role DCM_DEPLOYER --target DEV
@@ -108,20 +106,16 @@ Results also show in Snowsight: AI & ML → Agents → SALES_AGENT → Evaluatio
 - **Break it:** change the agent's `orchestration` instruction to "never use tools" in
   `dcm/post_deploy_agents/SALES_AGENT.yaml` and open a PR → evals drop and the check fails.
 - **Break the YAML:** give a metric an invalid expression → the sync step fails before anything is committed.
-- **Edit the agent in the UI:** change the DEV agent's instructions in Agent Studio (save a draft or publish),
-  then open or update any PR → the bot commits the new `SALES_AGENT.yaml`, and the merge deploys it to PROD.
+- **Edit the agent in Agent Studio:** change its instructions in the git-backed workspace, commit and push
+  → the bot commits the regenerated `SALES_AGENT.yaml`, and the merge deploys it to PROD.
 
 ## Agent versioning
 
 - `ci/deploy_agents.py` never recreates an existing agent. It runs `MODIFY LIVE VERSION`, then `COMMIT`
   (comment = `pr-<n>-<sha>` or `main-<sha>`), then `ADD LIVE VERSION FROM LAST`, so each deploy is a new
   version. If the spec equals the last version, it skips the commit.
-- **UI edits in DEV:** `ci/capture_dev_agents.py` treats anything newer than the last CI version as a UI edit:
-  a draft in `LIVE`, or a published version without a CI comment (`pr-`, `main-`, `ci/`). It writes that spec
-  to the repo, with `SALES_AI_DEV` templated as `SALES_AI<% env_suffix %>`. Empty fields the UI adds are ignored.
-  Use a `ci/` comment for local deploys, or they'll count as UI edits.
 - **Pinned default:** publishing in Snowsight pins the default version. In DEV, `deploy_agents.py` resets it
-  to `'LAST'` (quoted; unquoted is a syntax error). In PROD it fails, because nobody should edit PROD in the UI.
+  to `'LAST'` (quoted; unquoted is a syntax error) so DEV serves the repo spec. In PROD it fails.
 - In PROD, merging a PR labeled `force-recreate-agent` recreates the agent instead.
 
 ## Preview caveats (per the DCM SV/Agents PuPr doc)

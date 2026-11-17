@@ -4,9 +4,8 @@ Existing agent  -> ALTER AGENT ... MODIFY LIVE VERSION SET SPECIFICATION (full r
                    then COMMIT (new immutable VERSION$N, comment = --comment) and
                    ADD LIVE VERSION FROM LAST. Skipped if the spec equals the LAST version.
                    Unversioned callers get DEFAULT. A pinned DEFAULT (e.g. from publishing
-                   in Snowsight) is reset to 'LAST' in DEV, because ci/capture_dev_agents.py
-                   already captured the UI edit; in PROD it fails the deploy instead of
-                   silently serving the old spec.
+                   in Snowsight) is reset to 'LAST' in DEV, so DEV serves the repo spec;
+                   in PROD it fails the deploy instead of silently serving the old spec.
                    Roll back with: ALTER AGENT <fqn> SET DEFAULT_VERSION = 'VERSION$N'
 Missing agent, or --force-recreate -> CREATE OR REPLACE AGENT.
 
@@ -23,7 +22,6 @@ import snowflake.connector
 import yaml
 
 import scope
-from capture_dev_agents import prune, versions
 
 AGENTS_DIR = os.path.join(scope.ROOT, "dcm", "post_deploy_agents")
 PLACEHOLDER = "<% env_suffix %>"
@@ -32,6 +30,26 @@ PLACEHOLDER = "<% env_suffix %>"
 def describe(cur, fqn):
     cur.execute(f"DESCRIBE AGENT {fqn}")
     return dict(zip([c[0] for c in cur.description], cur.fetchone()))
+
+
+def prune(obj):
+    """Drop empty dicts/lists (Snowsight adds "orchestration": {} and "skills": [])."""
+    if isinstance(obj, dict):
+        out = {k: prune(v) for k, v in obj.items()}
+        return {k: v for k, v in out.items() if v not in ({}, [], None)}
+    if isinstance(obj, list):
+        return [prune(v) for v in obj]
+    return obj
+
+
+def versions(cur, fqn):
+    """(LIVE row or None, named versions oldest first) from SHOW VERSIONS IN AGENT."""
+    cur.execute(f"SHOW VERSIONS IN AGENT {fqn}")
+    cols = [c[0] for c in cur.description]
+    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    live = next((r for r in rows if not r["name"]), None)
+    named = sorted((r for r in rows if r["name"]), key=lambda r: r["created_on"])
+    return live, named
 
 
 def unchanged(cur, fqn, spec):
