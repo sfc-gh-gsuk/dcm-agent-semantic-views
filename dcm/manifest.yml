@@ -26,11 +26,3 @@ templating:
       env_suffix: '_DEV'
     PROD:
       env_suffix: ''
-
-# Files outside sources/ that definitions reference via asset://<name>.
-# Assets are NOT Jinja-rendered, so environment-specific specs need one file per env.
-assets:
-  sales_agent_dev:
-    path: 'agents/sales_agent_dev.yaml'
-  sales_agent_prod:
-    path: 'agents/sales_agent_prod.yaml'
