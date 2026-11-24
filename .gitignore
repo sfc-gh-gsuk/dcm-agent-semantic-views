@@ -1,7 +1,8 @@
 # DCM build artifacts
 dcm/out/
-# Scratch files from the Cortex Code agent-studio eval tool (resolved config lives in evals/)
-#cortex_project --commented out as I want to include these for studio yaml files to be saved
+# Local clutter
+.DS_Store
+__pycache__/
 # Never commit keys
 *.p8
 *.pem
