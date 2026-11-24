@@ -37,7 +37,9 @@ jobs:
       - name: Sync Studio YAML -> DCM definitions
         id: sync
         run: |
-          python ci/sync_studio.py --base origin/main --report sync.md
+          # --all: regenerate every DCM file from cortex_project/ (the only source), so a hand
+          # edit to a generated file is overwritten instead of deployed
+          python ci/sync_studio.py --all --base origin/main --report sync.md
           if [ -n "$(git status --porcelain -- dcm)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

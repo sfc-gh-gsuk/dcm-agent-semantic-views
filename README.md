@@ -4,11 +4,11 @@ Minimal, realistic demo: **a Semantic View and a Cortex Agent deployed with DCM 
 with **agent evals as a CI gate**, using a PR → DEV → merge → PROD GitOps flow.
 Open `demo_overview.html` for the visual walkthrough.
 
-The semantic view is edited in **Snowsight Semantic View Studio** (git-backed workspace). Studio saves
-YAML to `cortex_project/`; CI converts it to the DCM `DEFINE SEMANTIC VIEW` SQL and commits it back to the PR.
-The agent is edited in Agent Studio in the same git-backed workspace and committed to `cortex_project/`
-(`type: agent` in `cortex-project.yaml`); CI converts it to `dcm/post_deploy_agents/<NAME>.yaml`.
-CI only deploys what is committed to the repo; it never reads edits back from Snowflake.
+**`cortex_project/` is the only place anything is edited.** Semantic views are edited in Semantic View Studio
+and agents in Agent Studio, in the same git-backed workspace; both are saved as YAML in `cortex_project/` and
+listed in `cortex-project.yaml`. On every PR, CI regenerates all the DCM files from that YAML
+(`DEFINE SEMANTIC VIEW` SQL and `dcm/post_deploy_agents/<NAME>.yaml`) and commits them back to the PR.
+The generated files are never edited by hand: CI overwrites any hand edit. CI never reads edits back from Snowflake.
 
 **Scope:** each repo is one team's. CI only reads or changes objects in the schema set in `dcm/manifest.yml`
 (`templating.defaults.database` + `schema_base`, plus each target's `env_suffix`), never the whole account.
@@ -18,7 +18,7 @@ CI only deploys what is committed to the repo; it never reads edits back from Sn
 ```
 feature branch (Workspace) ──commit/push──► PR to main
                                              │  .github/workflows/pr.yml
-                                             ├─ ci/sync_studio.py      Studio YAML (semantic views + agents) → DCM files
+                                             ├─ ci/sync_studio.py --all  every cortex_project/ artifact → generated DCM files
                                              │                         if it changed a file: bot commits + pushes, run stops
                                              │                         (the bot push starts a fresh run that continues below)
                                              ├─ snow dcm raw-analyze   (DEV + PROD)  syntax, deps, lineage
@@ -42,22 +42,23 @@ reviewer approves + merges ─────────────────�
 
 ```
 setup.sql                         one-time: DB/schema, DCM_DEPLOYER role, DEV + PROD projects
-cortex_project/
-  cortex-project.yaml             Studio manifest (artifact → target object)
-  SALES_SV.sv.yaml                semantic view as Studio saves it (source of truth; edit here or in Studio)
+cortex_project/                   SOURCE: the only files anyone edits
+  cortex-project.yaml             Studio manifest (artifact → DEV target object); every artifact must be listed
+  semantic_views/SALES_SV.sv.yaml semantic view as Semantic View Studio saves it
+  agents/SALES_AGENT.agent.yaml   agent spec as Agent Studio saves it
 dcm/
   manifest.yml                    DEV/PROD targets, env_suffix templating, team scope (database, schema_base), agent assets
   sources/definitions/sales/
     infra.sql                     schema, SALES table, EVAL_QUESTIONS table, EVAL_STAGE
-    semantic.sql                  DEFINE SEMANTIC VIEW SALES_SV, GENERATED from Studio YAML (don't hand-edit)
+    semantic.sql                  GENERATED from semantic_views/SALES_SV.sv.yaml (DEFINE SEMANTIC VIEW)
     agent.sql                     DEFINE AGENT ... FROM SPECIFICATION 'asset://...' (commented, see below)
   agents/sales_agent_{dev,prod}.yaml   agent spec for future DEFINE AGENT (unused today)
-  post_deploy_agents/SALES_AGENT.yaml  agent spec deployed by ci/deploy_agents.py (<% env_suffix %>)
+  post_deploy_agents/SALES_AGENT.yaml  GENERATED from agents/SALES_AGENT.agent.yaml; deployed by ci/deploy_agents.py
   post_deploy.sql                 seed data + eval questions (snow sql -D vars)
 evals/sales_agent_eval.yaml       resolved EXECUTE_AI_EVALUATION config (answer_correctness, logical_consistency)
 ci/sql/sync_studio_artifact.sql   proc DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT: validate YAML, apply to DEV, emit DEFINE SQL
 ci/scope.py                       reads the team scope from dcm/manifest.yml for the other scripts
-ci/sync_studio.py                 changed Studio YAML → proc → replace matching DEFINE / agent YAML in place
+ci/sync_studio.py                 cortex_project/ artifacts → proc → regenerate the matching DEFINE / agent YAML
 ci/deploy_agents.py               create or version agents; --force-recreate for a clean rebuild
 ci/check_vqrs.py                  run every verified query on deployed DEV views
 ci/run_evals.py                   dataset snapshot → start eval → poll → score gate
@@ -100,14 +101,16 @@ Results also show in Snowsight: AI & ML → Agents → SALES_AGENT → Evaluatio
 
 ## Try the loop
 
-- **Grow it:** add a metric in Semantic View Studio (or `cortex_project/SALES_SV.sv.yaml`), add a matching
+- **Grow it:** add a metric in Semantic View Studio (`cortex_project/semantic_views/SALES_SV.sv.yaml`), add a matching
   question to `EVAL_QUESTIONS` in `post_deploy.sql`, and open a PR → the bot commits the regenerated
   `semantic.sql`, the PR comment shows the semantic view ALTER, and evals cover it.
 - **Break it:** change the agent's `orchestration` instruction to "never use tools" in
-  `dcm/post_deploy_agents/SALES_AGENT.yaml` and open a PR → evals drop and the check fails.
+  `cortex_project/agents/SALES_AGENT.agent.yaml` and open a PR → evals drop and the check fails.
 - **Break the YAML:** give a metric an invalid expression → the sync step fails before anything is committed.
 - **Edit the agent in Agent Studio:** change its instructions in the git-backed workspace, commit and push
   → the bot commits the regenerated `SALES_AGENT.yaml`, and the merge deploys it to PROD.
+- **Edit a generated file by hand:** change `dcm/post_deploy_agents/SALES_AGENT.yaml` and push → the bot
+  overwrites it from `cortex_project/` and the PR comment warns.
 
 ## Agent versioning
 
@@ -127,6 +130,7 @@ Results also show in Snowsight: AI & ML → Agents → SALES_AGENT → Evaluatio
 - **Project assets are not Jinja-rendered**, so the future `DEFINE AGENT` specs in `dcm/agents/` are
   duplicated per environment (and duplicate `post_deploy_agents/SALES_AGENT.yaml` today).
 - **Semantic view from a YAML asset is only proposed**, so CI converts Studio YAML into inline `DEFINE` SQL.
-  If a PR edits both the YAML and `semantic.sql`, the YAML wins and the PR gets a warning.
+- **New artifacts must be listed in `cortex-project.yaml`.** A YAML file in `cortex_project/` that isn't
+  listed is ignored, so it never deploys.
 - **Evals aren't DCM objects.** DCM owns the eval table and stage; the run itself is an imperative CI step.
 - **Demo seed data is reloaded on every deploy.** Remove the seed inserts before pointing this at real tables.

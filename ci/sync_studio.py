@@ -131,6 +131,13 @@ def main():
         return 0
     with open(manifest_path) as f:
         artifacts = (yaml.safe_load(f) or {}).get("artifacts") or []
+    listed = {os.path.normpath(a["path"]) for a in artifacts}
+    on_disk = {os.path.relpath(p, os.path.join(ROOT, CORTEX_DIR))
+               for p in glob.glob(os.path.join(ROOT, CORTEX_DIR, "**", "*.yaml"), recursive=True)}
+    unlisted = sorted(on_disk - listed - {os.path.basename(MANIFEST)})
+    if unlisted:
+        raise SystemExit(f"Not listed in {MANIFEST}, so they would never deploy: "
+                         + ", ".join(f"{CORTEX_DIR}/{p}" for p in unlisted))
     changed = changed_paths(args.base)
     sync_all = args.all or MANIFEST in changed
     todo = [a for a in artifacts if sync_all or f"{CORTEX_DIR}/{a['path']}" in changed]
