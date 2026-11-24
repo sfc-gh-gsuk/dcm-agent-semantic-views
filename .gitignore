@@ -3,6 +3,8 @@ dcm/out/
 # Local clutter
 .DS_Store
 __pycache__/
+# Local session handoff notes
+HANDOFF-*.md
 # Never commit keys
 *.p8
 *.pem
