@@ -17,8 +17,6 @@ ALTER USER CI_DCM_USER SET RSA_PUBLIC_KEY = '<PASTE_PUBLIC_KEY_BODY>';
 
 GRANT ROLE DCM_DEPLOYER TO USER CI_DCM_USER;
 
--- Workspace -> GitHub push auth (run once in a scratch worksheet; NEVER save the real token in this file):
---   CREATE OR REPLACE SECRET DCM_DEMO.PROJECTS.GITHUB_PAT
---     TYPE = PASSWORD USERNAME = 'sfc-gh-mmarzillo' PASSWORD = '<GITHUB_PAT>';
---   ALTER API INTEGRATION CICD_DEMO_GIT_API
---     SET ALLOWED_AUTHENTICATION_SECRETS = (DCM_DEMO.PROJECTS.GITHUB_PAT);
+-- Workspace -> GitHub auth is separate from this CI user: the git-backed Snowsight workspace uses an
+-- API integration with Snowflake's GitHub App OAuth (this account: SFE_GITHUB_API_INTEGRATION, usage
+-- granted to DCM_DEPLOYER), so no PAT secret is stored in Snowflake.

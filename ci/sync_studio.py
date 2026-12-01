@@ -1,17 +1,18 @@
 """Sync Studio-saved YAML in cortex_project/ into DCM definition files.
 
-Run by .github/workflows/pr.yml before analyze/plan; also runnable locally:
-    SNOWFLAKE_CONNECTION=default python ci/sync_studio.py            # changed vs origin/main
-    SNOWFLAKE_CONNECTION=default python ci/sync_studio.py --all      # every artifact
+cortex_project/ is the only source; the files written here are generated. CI runs --all so
+every generated file is rebuilt from cortex_project/ on each PR:
+    SNOWFLAKE_CONNECTION=default python ci/sync_studio.py --all      # every artifact (CI)
+    SNOWFLAKE_CONNECTION=default python ci/sync_studio.py            # only changed vs origin/main
 
-For each changed artifact in cortex_project/cortex-project.yaml it calls
+For each artifact listed in cortex_project/cortex-project.yaml it calls
 DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT (validates the YAML, applies it to DEV, returns
 DCM text) and writes the result:
   semantic_view -> replaces the matching DEFINE SEMANTIC VIEW statement under
                    dcm/sources/definitions/ (or creates <schema>/<name>.sql)
   agent         -> dcm/post_deploy_agents/<NAME>.yaml (deployed by ci/deploy_agents.py)
-The YAML wins: if the PR also hand-edited the generated statement, it is overwritten
-and a warning goes into the PR comment (--report).
+A YAML file in cortex_project/ that isn't listed in the manifest fails the sync.
+A hand edit to a generated file is overwritten and a warning goes into the PR comment (--report).
 """
 import argparse
 import glob

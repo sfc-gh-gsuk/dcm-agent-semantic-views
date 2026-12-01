@@ -23,7 +23,7 @@ feature branch (Workspace) ──commit/push──► PR to main
                                              │                         (the bot push starts a fresh run that continues below)
                                              ├─ snow dcm raw-analyze   (DEV + PROD)  syntax, deps, lineage
                                              ├─ snow dcm plan          (DEV + PROD preview) → PR comment
-                                             ├─ snow dcm deploy DEV    --alias pr-<n>-<sha>
+                                             ├─ snow dcm deploy DEV    --alias pr-<n>-<sha>-<attempt>
                                              ├─ snow sql post_deploy   (seed data, eval questions)
                                              ├─ ci/deploy_agents.py    create agent, or update live version + commit new version
                                              ├─ ci/check_vqrs.py       run every verified query, fail on error or zero rows
@@ -42,17 +42,17 @@ reviewer approves + merges ─────────────────�
 
 ```
 setup.sql                         one-time: DB/schema, DCM_DEPLOYER role, DEV + PROD projects
+teardown_all.sql                  removes everything setup.sql and the deploys created
+AGENTS.md                         rules and playbooks for AI assistants (add a semantic view, add an agent)
 cortex_project/                   SOURCE: the only files anyone edits
   cortex-project.yaml             Studio manifest (artifact → DEV target object); every artifact must be listed
   semantic_views/SALES_SV.sv.yaml semantic view as Semantic View Studio saves it
   agents/SALES_AGENT.agent.yaml   agent spec as Agent Studio saves it
 dcm/
-  manifest.yml                    DEV/PROD targets, env_suffix templating, team scope (database, schema_base), agent assets
+  manifest.yml                    DEV/PROD targets, env_suffix templating, team scope (database, schema_base)
   sources/definitions/sales/
     infra.sql                     schema, SALES table, EVAL_QUESTIONS table, EVAL_STAGE
     semantic.sql                  GENERATED from semantic_views/SALES_SV.sv.yaml (DEFINE SEMANTIC VIEW)
-    agent.sql                     DEFINE AGENT ... FROM SPECIFICATION 'asset://...' (commented, see below)
-  agents/sales_agent_{dev,prod}.yaml   agent spec for future DEFINE AGENT (unused today)
   post_deploy_agents/SALES_AGENT.yaml  GENERATED from agents/SALES_AGENT.agent.yaml; deployed by ci/deploy_agents.py
   post_deploy.sql                 seed data + eval questions (snow sql -D vars)
 evals/sales_agent_eval.yaml       resolved EXECUTE_AI_EVALUATION config (answer_correctness, logical_consistency)
@@ -115,22 +115,25 @@ Results also show in Snowsight: AI & ML → Agents → SALES_AGENT → Evaluatio
 ## Agent versioning
 
 - `ci/deploy_agents.py` never recreates an existing agent. It runs `MODIFY LIVE VERSION`, then `COMMIT`
-  (comment = `pr-<n>-<sha>` or `main-<sha>`), then `ADD LIVE VERSION FROM LAST`, so each deploy is a new
+  (comment = `pr-<n>-<sha>-<attempt>` or `main-<sha>`), then `ADD LIVE VERSION FROM LAST`, so each deploy is a new
   version. If the spec equals the last version, it skips the commit.
-- **Pinned default:** publishing in Snowsight pins the default version. In DEV, `deploy_agents.py` resets it
-  to `'LAST'` (quoted; unquoted is a syntax error) so DEV serves the repo spec. In PROD it fails.
+- **Pinned default:** setting a default version in Snowsight (or publishing) pins it. In DEV,
+  `deploy_agents.py` resets it to `'LAST'` (quoted; unquoted is a syntax error) so DEV serves the repo spec.
+  In PROD the deploy commits the new version but **fails**, because callers would still get the pinned one:
+  `LAST is VERSION$N but DEFAULT is pinned to VERSION$M`. To release it, run
+  `ALTER AGENT DCM_DEMO.SALES_AI.SALES_AGENT SET DEFAULT_VERSION = 'LAST';` (no re-run needed: the version is
+  already committed). Keep the pin only if you mean to hold PROD on an older version.
 - In PROD, merging a PR labeled `force-recreate-agent` recreates the agent instead.
 
 ## Preview caveats (per the DCM SV/Agents PuPr doc)
 
 - **`DEFINE AGENT` is Private Preview and not enabled on this account** (`raw-analyze` returns
-  `unexpected 'AGENT'`). Until it is, `ci/deploy_agents.py` deploys the agent. When it is enabled,
-  uncomment `dcm/sources/definitions/sales/agent.sql` and drop the `deploy_agents.py` step → the agent
-  becomes a planned DCM entity like the semantic view.
-- **Project assets are not Jinja-rendered**, so the future `DEFINE AGENT` specs in `dcm/agents/` are
-  duplicated per environment (and duplicate `post_deploy_agents/SALES_AGENT.yaml` today).
+  `unexpected 'AGENT'`). Until it is, `ci/deploy_agents.py` deploys the agent. When it is enabled, have the
+  sync proc emit a `DEFINE AGENT` statement from the agent YAML (as it does `DEFINE SEMANTIC VIEW`) and drop
+  the `deploy_agents.py` step. A commented `DEFINE AGENT` example with per-environment asset files was removed
+  in the repo cleanup; see git history for `dcm/sources/definitions/sales/agent.sql`.
 - **Semantic view from a YAML asset is only proposed**, so CI converts Studio YAML into inline `DEFINE` SQL.
-- **New artifacts must be listed in `cortex-project.yaml`.** A YAML file in `cortex_project/` that isn't
-  listed is ignored, so it never deploys.
+- **Every artifact must be listed in `cortex-project.yaml`.** The sync fails if a YAML file in
+  `cortex_project/` isn't listed, because it would otherwise never deploy.
 - **Evals aren't DCM objects.** DCM owns the eval table and stage; the run itself is an imperative CI step.
 - **Demo seed data is reloaded on every deploy.** Remove the seed inserts before pointing this at real tables.
