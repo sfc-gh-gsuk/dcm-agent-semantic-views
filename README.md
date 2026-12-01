@@ -43,8 +43,7 @@ reviewer approves + merges ─────────────────�
 ```
 setup.sql                         one-time: DB/schema, DCM_DEPLOYER role, DEV + PROD projects
 teardown_all.sql                  removes everything setup.sql and the deploys created
-AGENTS.md                         rules for AI assistants working in this repo
-.claude/skills/dcm-agent-semantic-views/SKILL.md   playbooks: add a semantic view, add an agent
+AGENTS.md                         rules and playbooks for AI assistants (add a semantic view, add an agent)
 cortex_project/                   SOURCE: the only files anyone edits
   cortex-project.yaml             Studio manifest (artifact → DEV target object); every artifact must be listed
   semantic_views/SALES_SV.sv.yaml semantic view as Semantic View Studio saves it
