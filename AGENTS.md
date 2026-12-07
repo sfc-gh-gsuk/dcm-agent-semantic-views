@@ -99,7 +99,7 @@ push:     deploy.yml: plan + deploy branches.<branch> → post_deploy.sql → de
    `templating_config: UAT`) and `configurations.UAT.env_suffix: '_UAT'`.
 2. Create the DCM project once: `snow dcm create -c <conn> --target UAT` (from `dcm/`).
 3. `ci/environments.yml`: map the branch, `branches: { uat: UAT }`.
-4. GitHub: create environment `UAT` (same name as the target) and protect the `uat` branch with the PR check.
+4. GitHub: create environment `UAT` (or map another name in `github_environments`) and protect the `uat` branch with the PR check.
    PRs into `uat` now test in a clone of `SALES_AI_UAT`; pushes to `uat` deploy it.
 
 ## How to add an eval question

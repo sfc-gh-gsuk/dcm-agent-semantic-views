@@ -1,7 +1,7 @@
 # Push to a branch -> plan + deploy the target mapped to it in ci/environments.yml
 # (main -> PROD). Unmapped branches stop after the resolve job. The deploy job runs in the
-# GitHub environment named after the target (e.g. PROD); give it required reviewers so a
-# human approves before the deploy.
+# GitHub environment from ci/environments.yml github_environments (PROD -> production);
+# give it required reviewers so a human approves before the deploy.
 name: Branch - DCM deploy mapped target
 
 on:
@@ -28,6 +28,7 @@ jobs:
       deploy: ${{ steps.env.outputs.deploy }}
       target: ${{ steps.env.outputs.target }}
       env_suffix: ${{ steps.env.outputs.env_suffix }}
+      github_environment: ${{ steps.env.outputs.github_environment }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,7 +43,7 @@ jobs:
     needs: resolve
     if: needs.resolve.outputs.deploy == 'true'
     runs-on: ubuntu-latest
-    environment: ${{ needs.resolve.outputs.target }}
+    environment: ${{ needs.resolve.outputs.github_environment }}
     env:
       TARGET: ${{ needs.resolve.outputs.target }}
       ENV_SUFFIX: ${{ needs.resolve.outputs.env_suffix }}

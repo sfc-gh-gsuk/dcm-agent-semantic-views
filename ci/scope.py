@@ -82,6 +82,11 @@ def branch_targets():
     return set((_load(ENVIRONMENTS).get("branches") or {}).values())
 
 
+def github_environment(target):
+    """GitHub environment a target's deploy job runs in (default: the target's own name)."""
+    return (_load(ENVIRONMENTS).get("github_environments") or {}).get(target, target)
+
+
 def pr_suffix(number):
     return f"{PR_INFIX}{int(number)}"
 
@@ -108,7 +113,8 @@ def _cli(argv):
     elif cmd == "branch" and len(argv) == 2:
         t = target_for_branch(argv[1])
         out = {"deploy": "false"} if not t else {
-            "deploy": "true", "target": t, "env_suffix": env_suffix(t), "schema": schema(t)}
+            "deploy": "true", "target": t, "env_suffix": env_suffix(t), "schema": schema(t),
+            "github_environment": github_environment(t)}
     elif cmd == "pr" and len(argv) == 3:
         t = target_for_branch(argv[1])
         suffix = pr_suffix(argv[2])

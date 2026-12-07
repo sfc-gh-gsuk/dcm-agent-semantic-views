@@ -8,6 +8,11 @@
 #
 # To add an environment (e.g. UAT): add the target in dcm/manifest.yml, then map its
 # branch here (uat: UAT). Branches not listed here are never deployed.
+#
+#   github_environments  target -> GitHub environment its deploy job runs in (approval gate).
+#                        A target not listed uses a GitHub environment with its own name.
 studio_target: DEV
 branches:
   main: PROD
+github_environments:
+  PROD: production

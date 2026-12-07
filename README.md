@@ -82,7 +82,9 @@ demo_overview.html                visual walkthrough for presenting
 4. GitHub repo → Settings:
    - **Secrets:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PRIVATE_KEY`, and `SFE_BOT_TOKEN`
      (fine-grained PAT, Contents read/write on this repo; pushes made with `GITHUB_TOKEN` don't trigger workflows)
-   - **Environments:** one per mapped target, named exactly like it (`PROD`), with required reviewers (gates its deploy)
+   - **Environments:** one per mapped target, with required reviewers (gates its deploy). The name comes from
+     `ci/environments.yml` `github_environments` (`PROD: production`), else the target's name. No
+     environment secrets or variables are needed; the workflows use the repo secrets above.
    - **Branch protection on each mapped branch:** require the *PR - DCM validate, deploy to PR clone, eval* check
 
 5. Create the sync proc: `snow sql -c default --role DCM_DEPLOYER -f ci/sql/sync_studio_artifact.sql --enable-templating NONE`.
