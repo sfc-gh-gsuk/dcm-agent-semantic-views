@@ -1,6 +1,6 @@
-# Resolved Agent Evaluation config for EXECUTE_AI_EVALUATION (DEV only).
-# CI uploads this to @DCM_DEMO.SALES_AI_DEV.EVAL_STAGE and runs it after every DEV deploy.
-# The dataset is (re)built from DCM_DEMO.SALES_AI_DEV.EVAL_QUESTIONS by ci/run_evals.py.
+# Agent Evaluation config template for EXECUTE_AI_EVALUATION. ci/run_evals.py replaces
+# agent_name and dataset_name with the --schema it runs in (the PR clone in CI), uploads the
+# result to that schema's EVAL_STAGE, and rebuilds the dataset from its EVAL_QUESTIONS.
 evaluation:
   agent_params:
     agent_name: DCM_DEMO.SALES_AI_DEV.SALES_AGENT

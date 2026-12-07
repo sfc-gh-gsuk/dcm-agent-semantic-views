@@ -50,9 +50,10 @@ def main() -> int:
     )
     print(cur.fetchone()[0])
 
-    # 2. Per-run config pointing at that dataset
+    # 2. Per-run config pointing at that dataset and at the agent in --schema
     with open(CONFIG_TEMPLATE) as f:
         cfg = re.sub(r"dataset_name: \S+", f"dataset_name: {dataset}", f.read())
+    cfg = re.sub(r"agent_name: \S+", f"agent_name: {DB}.{SCHEMA}.{AGENT}", cfg)
     cfg_dir = tempfile.mkdtemp()
     cfg_file = os.path.join(cfg_dir, f"{run.lower()}.yaml")
     with open(cfg_file, "w") as f:
