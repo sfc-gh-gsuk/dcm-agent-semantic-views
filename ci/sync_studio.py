@@ -31,6 +31,25 @@ MANIFEST = f"{CORTEX_DIR}/cortex-project.yaml"
 DEFINITIONS = "dcm/sources/definitions"
 AGENTS_DIR = "dcm/post_deploy_agents"
 PROC = "DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT"
+# Studio writes the manifest and its spellings vary (agent entries come back as cortex_agent with
+# a dev target); map them to the kinds the proc understands.
+KINDS = {"semantic_view": "semantic_view", "agent": "agent", "cortex_agent": "agent"}
+TARGET_KEYS = ("dev", "default")
+
+
+def resolve(a, src):
+    kind = KINDS.get(str(a.get("type", "")).strip().lower())
+    if not kind:
+        raise SystemExit(f"{src}: unsupported artifact type {a.get('type')!r} "
+                         f"(expected one of {', '.join(KINDS)}); add it to KINDS in ci/sync_studio.py")
+    targets = a.get("targets") or {}
+    key = next((k for k in TARGET_KEYS if k in targets), None)
+    if key is None and len(targets) == 1:
+        key = next(iter(targets))
+    if key is None or not (targets[key] or {}).get("object"):
+        raise SystemExit(f"{src}: no DEV target in {MANIFEST}; expected targets.dev.object or "
+                         f"targets.default.object, found {list(targets)}")
+    return kind, targets[key]["object"]
 
 
 def git(*args):
@@ -153,8 +172,8 @@ def main():
     cur = conn.cursor()
     rows, warnings = [], []
     for a in todo:
-        kind, src = a["type"], f"{CORTEX_DIR}/{a['path']}"
-        target = a["targets"]["default"]["object"]
+        src = f"{CORTEX_DIR}/{a['path']}"
+        kind, target = resolve(a, src)
         with open(os.path.join(ROOT, src)) as f:
             yaml_text = f.read()
         try:

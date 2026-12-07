@@ -8,7 +8,9 @@ full flow; the playbooks below cover the common changes.
 1. **Edit only `cortex_project/`.** Semantic views live in `cortex_project/semantic_views/*.sv.yaml`, agents in
    `cortex_project/agents/*.agent.yaml`. That YAML is what Semantic View Studio and Agent Studio save.
 2. **List every artifact in `cortex_project/cortex-project.yaml`**, with `type` and a DEV target object
-   (`DCM_DEMO.SALES_AI_DEV.<NAME>`). An unlisted YAML file fails the sync.
+   (`DCM_DEMO.SALES_AI_DEV.<NAME>`). An unlisted YAML file fails the sync. Studio rewrites this file; take its
+   spellings as standard (`type: cortex_agent`, `targets: dev:`). `ci/sync_studio.py` maps them in `KINDS` /
+   `TARGET_KEYS`: extend those maps if Studio writes a new spelling, don't edit the manifest back.
 3. **Never hand-edit generated files:** `dcm/sources/definitions/sales/semantic.sql` and
    `dcm/post_deploy_agents/*.yaml`. CI regenerates them from `cortex_project/` on every PR and overwrites edits.
 
@@ -76,7 +78,8 @@ merge:    plan + deploy PROD → post_deploy.sql → deploy_agents.py (env_suffi
 ## How to add a new agent
 
 1. Create it in Agent Studio in DEV, or write `cortex_project/agents/<NAME>.agent.yaml` (agent spec YAML).
-2. Add to `cortex-project.yaml` with `type: agent` and target `DCM_DEMO.SALES_AI_DEV.<NAME>`.
+2. Add to `cortex-project.yaml` with `type: cortex_agent` and target `dev: object: DCM_DEMO.SALES_AI_DEV.<NAME>`
+   (Agent Studio writes this when it saves).
    The target name becomes the generated file name and the agent name in PROD.
 3. Push. The bot writes `dcm/post_deploy_agents/<NAME>.yaml`; `deploy_agents.py` deploys every file there.
 4. Evals only cover `SALES_AGENT` (hard-coded in `ci/run_evals.py` and `evals/sales_agent_eval.yaml`).
