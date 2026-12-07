@@ -1,25 +1,24 @@
 models:
   orchestration: kimi-k3
-
-orchestration: {}
-
 instructions:
-  response: "Answer concisely and include the numbers you used. Revenue is in USD."
-  orchestration: "Use the sales_analyst tool for any question about orders, revenue, units, regions or products. Politely decline questions unrelated to sales."
+  response: Answer concisely and include the numbers you used. Revenue is in USD.
+  orchestration: Use the sales_analyst tool for any question about orders, revenue, units, regions or products. Politely decline questions unrelated to sales.
   sample_questions:
-    - question: "What is total revenue by region?"
-
+    - question: What is total revenue by region?
+orchestration: {}
 tools:
   - tool_spec:
       type: cortex_analyst_text_to_sql
       name: sales_analyst
-      description: "Queries demo sales orders (revenue, units, order count) by region, product and date."
-
-skills: []
-
+      description: Queries demo sales orders (revenue, units, order count) by region, product and date.
+  - tool_spec:
+      type: web_search
+      name: Web search
+      description: Allows the agent to use web search for up-to-date answers.
 tool_resources:
   sales_analyst:
     execution_environment:
       type: warehouse
       warehouse: COMPUTE_WH
     semantic_view: DCM_DEMO.SALES_AI_DEV.SALES_SV
+skills: []

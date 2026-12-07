@@ -6,7 +6,7 @@ artifacts:
       default:
         object: DCM_DEMO.SALES_AI_DEV.SALES_SV
   - path: agents/SALES_AGENT.agent.yaml
-    type: agent
+    type: cortex_agent
     targets:
-      default:
+      dev:
         object: DCM_DEMO.SALES_AI_DEV.SALES_AGENT
