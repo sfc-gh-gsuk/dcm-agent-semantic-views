@@ -1,0 +1,13 @@
+# Which environment each branch deploys to. Set this at initial setup, after defining
+# the targets (DCM project + env_suffix) in dcm/manifest.yml. Read through ci/scope.py.
+#
+#   studio_target  target Studio saves to and the sync applies to (feature-branch work)
+#   branches       branch -> target. A push to the branch deploys that target. A PR into
+#                  the branch is deployed and tested in a clone of that target's schema
+#                  (<schema_base>_PR_<number>), dropped when the PR closes.
+#
+# To add an environment (e.g. UAT): add the target in dcm/manifest.yml, then map its
+# branch here (uat: UAT). Branches not listed here are never deployed.
+studio_target: DEV
+branches:
+  main: PROD

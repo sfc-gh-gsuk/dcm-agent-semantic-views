@@ -4,12 +4,13 @@ Existing agent  -> ALTER AGENT ... MODIFY LIVE VERSION SET SPECIFICATION (full r
                    then COMMIT (new immutable VERSION$N, comment = --comment) and
                    ADD LIVE VERSION FROM LAST. Skipped if the spec equals the LAST version.
                    Unversioned callers get DEFAULT. A pinned DEFAULT (e.g. from publishing
-                   in Snowsight) is reset to 'LAST' in DEV, so DEV serves the repo spec;
-                   in PROD it fails the deploy instead of silently serving the old spec.
+                   in Snowsight) is reset to 'LAST' outside branch targets (studio target, PR
+                   clones), so they serve the repo spec; in a branch target (ci/environments.yml
+                   branches, e.g. PROD) it fails the deploy instead of silently serving the old spec.
                    Roll back with: ALTER AGENT <fqn> SET DEFAULT_VERSION = 'VERSION$N'
 Missing agent, or --force-recreate -> CREATE OR REPLACE AGENT.
 
-    python ci/deploy_agents.py --env-suffix=_DEV --comment pr-12-abc1234
+    python ci/deploy_agents.py --env-suffix=_PR_12 --comment pr-12-abc1234
     python ci/deploy_agents.py --env-suffix= --comment main-abc1234 [--force-recreate]
 """
 import argparse
@@ -62,11 +63,11 @@ def unchanged(cur, fqn, spec):
             and (live is None or prune(json.loads(live["agent_spec"])) == want))
 
 
-def check_default(cur, fqn, is_dev):
+def check_default(cur, fqn, reset_pin):
     aliases = json.loads(describe(cur, fqn)["aliases"] or "{}")
     if aliases.get("DEFAULT") == aliases.get("LAST"):
         return ""
-    if is_dev:
+    if reset_pin:
         cur.execute(f"ALTER AGENT {fqn} SET DEFAULT_VERSION = 'LAST'")
         return f"; DEFAULT was pinned to {aliases.get('DEFAULT')}, reset to LAST"
     raise SystemExit(
@@ -90,11 +91,11 @@ def alter_and_commit(cur, fqn, spec, comment):
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--env-suffix", required=True, help="_DEV or empty for PROD")
+    p.add_argument("--env-suffix", required=True, help="target suffix, e.g. _PR_12, or empty for PROD")
     p.add_argument("--force-recreate", action="store_true")
     p.add_argument("--comment", default="ci/deploy_agents.py", help="commit comment, e.g. git sha")
     args = p.parse_args()
-    is_dev = args.env_suffix == scope.env_suffix("DEV")
+    reset_pin = args.env_suffix not in {scope.env_suffix(t) for t in scope.branch_targets()}
     schema = f"{scope.database()}.{scope.schema_base()}{args.env_suffix}"
 
     files = sorted(glob.glob(os.path.join(AGENTS_DIR, "*.yaml")))
@@ -122,7 +123,7 @@ def main() -> int:
                 action = "unchanged, no new version"
             else:
                 action = f"altered, committed {alter_and_commit(cur, fqn, spec, args.comment)}"
-            action += check_default(cur, fqn, is_dev)
+            action += check_default(cur, fqn, reset_pin)
         else:
             cur.execute(f"CREATE OR REPLACE AGENT {fqn} "
                         f"COMMENT = 'Managed by ci/deploy_agents.py from dcm/post_deploy_agents/{os.path.basename(path)}' "

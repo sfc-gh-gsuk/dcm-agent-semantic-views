@@ -1,6 +1,7 @@
-"""Run the Cortex Agent evaluation against DEV and fail if scores fall below a threshold.
+"""Run the Cortex Agent evaluation in a schema and fail if scores fall below a threshold.
 
-Used by .github/workflows/pr.yml after every DEV deploy; also runnable locally:
+Used by .github/workflows/pr.yml after every PR deploy (--schema = the PR's clone); also
+runnable locally against the studio target:
     SNOWFLAKE_CONNECTION=default python ci/run_evals.py --run-name local_test
 
 Steps: build a fresh dataset from EVAL_QUESTIONS -> upload the eval config to the
@@ -17,9 +18,7 @@ import snowflake.connector
 
 import scope
 
-DB, SCHEMA = scope.schema("DEV").split(".")
 AGENT = "SALES_AGENT"
-STAGE = f"{DB}.{SCHEMA}.EVAL_STAGE"
 CONFIG_TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "evals", "sales_agent_eval.yaml")
 TERMINAL = {"COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED"}
 
@@ -29,7 +28,10 @@ def main() -> int:
     p.add_argument("--run-name", required=True)
     p.add_argument("--threshold", type=float, default=float(os.getenv("EVAL_THRESHOLD", "0.75")))
     p.add_argument("--timeout-min", type=int, default=30)
+    p.add_argument("--schema", help="DB.SCHEMA with the agent (default: studio_target's schema)")
     args = p.parse_args()
+    DB, SCHEMA = (args.schema or scope.schema(scope.studio_target())).split(".")
+    STAGE = f"{DB}.{SCHEMA}.EVAL_STAGE"
     run = re.sub(r"[^A-Za-z0-9_]", "_", args.run_name).upper()
     dataset = f"{DB}.{SCHEMA}.EVALSET_{run}"
 

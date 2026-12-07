@@ -1,7 +1,8 @@
 # dcm-agent-semantic-views
 
 Minimal, realistic demo: **a Semantic View and a Cortex Agent deployed with DCM Projects**,
-with **agent evals as a CI gate**, using a PR → DEV → merge → PROD GitOps flow.
+with **agent evals as a CI gate**, using a GitOps flow: Studio edits in DEV → PR tested in a clone of
+its target → merge deploys the target (`main` → PROD, set in `ci/environments.yml`).
 Open `demo_overview.html` for the visual walkthrough.
 
 **`cortex_project/` is the only place anything is edited.** Semantic views are edited in Semantic View Studio
@@ -16,27 +17,30 @@ The generated files are never edited by hand: CI overwrites any hand edit. CI ne
 ## Flow
 
 ```
-feature branch (Workspace) ──commit/push──► PR to main
-                                             │  .github/workflows/pr.yml
+feature branch (Workspace, Studio saves to DEV) ──commit/push──► PR to a mapped branch (main)
+                                             │  .github/workflows/pr.yml   (target = ci/environments.yml branches.<base>)
                                              ├─ ci/sync_studio.py --all  every cortex_project/ artifact → generated DCM files
                                              │                         if it changed a file: bot commits + pushes, run stops
                                              │                         (the bot push starts a fresh run that continues below)
-                                             ├─ snow dcm raw-analyze   (DEV + PROD)  syntax, deps, lineage
-                                             ├─ snow dcm plan          (DEV + PROD preview) → PR comment
-                                             ├─ snow dcm deploy DEV    --alias pr-<n>-<sha>-<attempt>
+                                             ├─ snow dcm raw-analyze   (DEV + target)  syntax, deps, lineage
+                                             ├─ snow dcm plan          (target preview) → PR comment
+                                             ├─ clone target schema    → SALES_AI_PR_<n>, with its own DCM project SALES_AI_PR_<n>
+                                             ├─ snow dcm deploy        into the clone, --alias pr-<n>-<sha>-<attempt>
                                              ├─ snow sql post_deploy   (seed data, eval questions)
-                                             ├─ ci/deploy_agents.py    create agent, or update live version + commit new version
+                                             ├─ ci/deploy_agents.py    create the agent in the clone (clones don't copy agents)
                                              ├─ ci/check_vqrs.py       run every verified query, fail on error or zero rows
                                              └─ ci/run_evals.py        EXECUTE_AI_EVALUATION, fail if avg < 0.75
-reviewer approves + merges ──────────────────┐
-                                             │  .github/workflows/deploy-prod.yml
-                                             └─ (production env approval) plan → deploy PROD --alias main-<sha> → post_deploy → deploy_agents
+reviewer approves + merges ──────────────────┬─ .github/workflows/pr-cleanup.yml: drop SALES_AI_PR_<n> + its project
+                                             │  .github/workflows/deploy.yml   (target = branches.<pushed branch>)
+                                             └─ (GitHub env <target> approval) plan → deploy target --alias <branch>-<sha> → post_deploy → deploy_agents
 ```
 
-| | DEV (PRs) | PROD (main) |
-|---|---|---|
-| DCM project | `DCM_DEMO.PROJECTS.AGENT_SV_DEMO_DEV` | `DCM_DEMO.PROJECTS.AGENT_SV_DEMO_PROD` |
-| Objects | `DCM_DEMO.SALES_AI_DEV.*` | `DCM_DEMO.SALES_AI.*` |
+| | DEV (Studio, feature work) | PR into main | PROD (main) |
+|---|---|---|---|
+| DCM project | `DCM_DEMO.PROJECTS.AGENT_SV_DEMO_DEV` | `DCM_DEMO.PROJECTS.SALES_AI_PR_<n>` (temporary) | `DCM_DEMO.PROJECTS.AGENT_SV_DEMO_PROD` |
+| Objects | `DCM_DEMO.SALES_AI_DEV.*` | `DCM_DEMO.SALES_AI_PR_<n>.*` (clone of PROD) | `DCM_DEMO.SALES_AI.*` |
+
+Which branch deploys which target is set in `ci/environments.yml`; nothing in the scripts names an environment.
 
 ## Layout
 
@@ -56,29 +60,33 @@ dcm/
   post_deploy_agents/SALES_AGENT.yaml  GENERATED from agents/SALES_AGENT.agent.yaml; deployed by ci/deploy_agents.py
   post_deploy.sql                 seed data + eval questions (snow sql -D vars)
 evals/sales_agent_eval.yaml       resolved EXECUTE_AI_EVALUATION config (answer_correctness, logical_consistency)
-ci/sql/sync_studio_artifact.sql   proc DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT: validate YAML, apply to DEV, emit DEFINE SQL
-ci/scope.py                       reads the team scope from dcm/manifest.yml for the other scripts
+ci/sql/sync_studio_artifact.sql   proc DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT: validate YAML, apply to the studio target, emit DEFINE SQL
+ci/environments.yml               SETUP: studio target + branch → target map (main: PROD)
+ci/scope.py                       reads the scope (dcm/manifest.yml) and branch map (ci/environments.yml) for the other scripts and workflows
 ci/sync_studio.py                 cortex_project/ artifacts → proc → regenerate the matching DEFINE / agent YAML
 ci/deploy_agents.py               create or version agents; --force-recreate for a clean rebuild
-ci/check_vqrs.py                  run every verified query on deployed DEV views
+ci/check_vqrs.py                  run every verified query on the deployed views in a schema
 ci/run_evals.py                   dataset snapshot → start eval → poll → score gate
 ci/create_ci_user.sql             CI service user (key-pair auth)
-.github/                          pr.yml, deploy-prod.yml, shared snow-setup action
+.github/                          pr.yml, deploy.yml, pr-cleanup.yml, shared snow-setup action
 demo_overview.html                visual walkthrough for presenting
 ```
 
 ## One-time setup
 
 1. Run `setup.sql` as ACCOUNTADMIN.
-2. Generate a key pair locally and run `ci/create_ci_user.sql` (instructions inside).
-3. GitHub repo → Settings:
+2. Set the environments: targets (DCM project + `env_suffix`) in `dcm/manifest.yml`, then in
+   `ci/environments.yml` the `studio_target` and which branch deploys which target (`main: PROD`).
+   `DCM_DEPLOYER` needs CREATE SCHEMA on the database for the PR clones.
+3. Generate a key pair locally and run `ci/create_ci_user.sql` (instructions inside).
+4. GitHub repo → Settings:
    - **Secrets:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PRIVATE_KEY`, and `SFE_BOT_TOKEN`
      (fine-grained PAT, Contents read/write on this repo; pushes made with `GITHUB_TOKEN` don't trigger workflows)
-   - **Environments:** create `production` with required reviewers (gates the PROD deploy)
-   - **Branch protection on `main`:** require the *PR - DCM validate, deploy DEV, eval* check
+   - **Environments:** one per mapped target, named exactly like it (`PROD`), with required reviewers (gates its deploy)
+   - **Branch protection on each mapped branch:** require the *PR - DCM validate, deploy to PR clone, eval* check
 
-4. Create the sync proc: `snow sql -c default --role DCM_DEPLOYER -f ci/sql/sync_studio_artifact.sql`.
-5. If an account network policy blocks GitHub runners, attach a network rule allowing GitHub Actions IPs to `CI_DCM_USER`.
+5. Create the sync proc: `snow sql -c default --role DCM_DEPLOYER -f ci/sql/sync_studio_artifact.sql --enable-templating NONE`.
+6. If an account network policy blocks GitHub runners, attach a network rule allowing GitHub Actions IPs to `CI_DCM_USER`.
 
 Never save tokens or private keys in files in this repo. Run credential SQL in an unsaved scratch worksheet.
 

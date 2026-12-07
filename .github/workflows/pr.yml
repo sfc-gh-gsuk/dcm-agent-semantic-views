@@ -1,14 +1,15 @@
-# PR checks: Studio YAML sync -> analyze -> plan (DEV + PROD preview)
-# -> deploy DEV -> seed -> agents -> VQR check -> agent evals.
-# Branch protection on main should require this workflow to pass before merge.
-name: PR - DCM validate, deploy DEV, eval
+# PR checks: Studio YAML sync -> analyze -> plan preview of the base branch's target
+# -> clone that target -> deploy the PR into the clone -> seed -> agents -> VQR check -> evals.
+# The target comes from ci/environments.yml (branches.<base branch>); the clone is
+# <schema_base>_PR_<number> with its own DCM project, dropped by pr-cleanup.yml on close.
+# Branch protection on each mapped branch should require this workflow to pass before merge.
+name: PR - DCM validate, deploy to PR clone, eval
 
 on:
   pull_request:
-    branches: [main]
 
 concurrency:
-  group: dcm-dev           # one shared DEV environment: never deploy two PRs at once
+  group: dcm-studio        # the sync step applies every artifact to the shared studio target
   cancel-in-progress: false
 
 permissions:
@@ -34,12 +35,18 @@ jobs:
           token: ${{ secrets.SFE_BOT_TOKEN }}
       - uses: ./.github/actions/snow-setup
 
+      - name: Resolve environments (ci/environments.yml)
+        id: env
+        run: |
+          python ci/scope.py pr "${{ github.base_ref }}" "${{ github.event.number }}" | tee -a "$GITHUB_OUTPUT"
+          python ci/scope.py studio | sed 's/^/studio_/' | tee -a "$GITHUB_OUTPUT"
+
       - name: Sync Studio YAML -> DCM definitions
         id: sync
         run: |
           # --all: regenerate every DCM file from cortex_project/ (the only source), so a hand
           # edit to a generated file is overwritten instead of deployed
-          python ci/sync_studio.py --all --base origin/main --report sync.md
+          python ci/sync_studio.py --all --base "origin/${{ github.base_ref }}" --report sync.md
           if [ -n "$(git status --porcelain -- dcm)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -56,53 +63,70 @@ jobs:
           header: studio-sync
           path: sync.md
 
-      # The pushed commit starts a new run; the rest of this run is skipped.
-      - name: Analyze (DEV + PROD)
-        if: steps.sync.outputs.pushed != 'true'
+      # The pushed commit starts a new run; the rest of this run is skipped. So is everything
+      # below for a PR into a branch with no target in ci/environments.yml.
+      - name: Base branch has no target
+        if: steps.env.outputs.deploy != 'true'
+        run: echo "::notice::${{ github.base_ref }} is not mapped in ci/environments.yml branches; sync only, no deploy or evals."
+
+      - name: Analyze (studio target + ${{ steps.env.outputs.target }})
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
         working-directory: dcm
         run: |
-          snow dcm raw-analyze -c ci --target DEV
-          snow dcm raw-analyze -c ci --target PROD
+          snow dcm raw-analyze -c ci --target "${{ steps.env.outputs.studio_target }}"
+          snow dcm raw-analyze -c ci --target "${{ steps.env.outputs.target }}"
 
-      - name: Plan DEV and preview PROD
-        if: steps.sync.outputs.pushed != 'true'
+      - name: Plan preview (${{ steps.env.outputs.target }})
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
         working-directory: dcm
         run: |
           {
-            echo "## DCM plan: DEV"; echo '```'
-            snow dcm plan -c ci --target DEV | grep -E '^(CREATE|ALTER|DROP|Planned|[ │├└])' || true
-            echo '```'
-            echo "## DCM plan: PROD (preview, applied on merge)"; echo '```'
-            snow dcm plan -c ci --target PROD | grep -E '^(CREATE|ALTER|DROP|Planned|[ │├└])' || true
+            echo "## DCM plan: ${{ steps.env.outputs.target }} (preview, applied on merge)"; echo '```'
+            snow dcm plan -c ci --target "${{ steps.env.outputs.target }}" | grep -E '^(CREATE|ALTER|DROP|Planned|[ │├└])' || true
             echo '```'
           } > ../plan.md
           cat ../plan.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment plan on PR
-        if: steps.sync.outputs.pushed != 'true'
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: dcm-plan
           path: plan.md
 
-      - name: Deploy DEV
-        if: steps.sync.outputs.pushed != 'true'
+      # Fresh clone of the target on every run: tests see the target's current data and objects.
+      # Its own DCM project, because deploying a clone through the target's project would plan
+      # DROPs for every object in the real target. Cloning doesn't copy agents; deploy_agents.py
+      # creates them.
+      - name: Clone ${{ steps.env.outputs.target_schema }} -> ${{ steps.env.outputs.schema }}
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
+        working-directory: dcm
+        run: |
+          snow dcm drop "${{ steps.env.outputs.project }}" -c ci --if-exists
+          snow sql -c ci -q "CREATE OR REPLACE SCHEMA ${{ steps.env.outputs.schema }} CLONE ${{ steps.env.outputs.target_schema }} COMMENT = 'PR #${{ github.event.number }} clone of ${{ steps.env.outputs.target_schema }}; dropped by pr-cleanup.yml'"
+          snow dcm create "${{ steps.env.outputs.project }}" -c ci
+
+      - name: Deploy PR into clone
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
         working-directory: dcm
         # attempt suffix: DCM aliases and eval run names must be unique, so re-runs need a new one
-        run: snow dcm deploy -c ci --target DEV --alias "pr-${{ github.event.number }}-${GITHUB_SHA::7}-${GITHUB_RUN_ATTEMPT}"
+        run: |
+          snow dcm deploy "${{ steps.env.outputs.project }}" -c ci --target "${{ steps.env.outputs.target }}" \
+            --variable "env_suffix='${{ steps.env.outputs.env_suffix }}'" \
+            --alias "pr-${{ github.event.number }}-${GITHUB_SHA::7}-${GITHUB_RUN_ATTEMPT}"
 
-      - name: Post-deploy DEV (seed data + eval questions)
-        if: steps.sync.outputs.pushed != 'true'
-        run: snow sql -c ci -f dcm/post_deploy.sql -D env_suffix=_DEV
+      - name: Post-deploy clone (seed data + eval questions)
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
+        run: snow sql -c ci -f dcm/post_deploy.sql -D "env_suffix=${{ steps.env.outputs.env_suffix }}"
 
-      - name: Agents DEV (alter in place; create if missing)
-        if: steps.sync.outputs.pushed != 'true'
-        run: python ci/deploy_agents.py --env-suffix=_DEV --comment "pr-${{ github.event.number }}-${GITHUB_SHA::7}"
+      - name: Agents in clone (create; clones don't copy agents)
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
+        run: python ci/deploy_agents.py --env-suffix="${{ steps.env.outputs.env_suffix }}" --comment "pr-${{ github.event.number }}-${GITHUB_SHA::7}"
 
       - name: Verified query check (gate)
-        if: steps.sync.outputs.pushed != 'true'
-        run: python ci/check_vqrs.py
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
+        run: python ci/check_vqrs.py --schema "${{ steps.env.outputs.schema }}"
 
       - name: Agent evals (gate)
-        if: steps.sync.outputs.pushed != 'true'
-        run: python ci/run_evals.py --run-name "pr_${{ github.event.number }}_${GITHUB_SHA::7}_${GITHUB_RUN_ATTEMPT}"
+        if: steps.sync.outputs.pushed != 'true' && steps.env.outputs.deploy == 'true'
+        run: python ci/run_evals.py --schema "${{ steps.env.outputs.schema }}" --run-name "pr_${{ github.event.number }}_${GITHUB_SHA::7}_${GITHUB_RUN_ATTEMPT}"

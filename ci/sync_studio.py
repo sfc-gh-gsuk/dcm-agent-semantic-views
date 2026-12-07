@@ -25,31 +25,33 @@ import sys
 import snowflake.connector
 import yaml
 
+import scope
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CORTEX_DIR = "cortex_project"
 MANIFEST = f"{CORTEX_DIR}/cortex-project.yaml"
 DEFINITIONS = "dcm/sources/definitions"
 AGENTS_DIR = "dcm/post_deploy_agents"
 PROC = "DCM_DEMO.PROJECTS.SYNC_STUDIO_ARTIFACT"
-# Studio writes the manifest and its spellings vary (agent entries come back as cortex_agent with
-# a dev target); map them to the kinds the proc understands.
+# Studio writes this manifest and its spellings vary (agent entries come back as cortex_agent);
+# map them to the kinds the proc understands. Artifact types only: environments come from scope.
 KINDS = {"semantic_view": "semantic_view", "agent": "agent", "cortex_agent": "agent"}
-TARGET_KEYS = ("dev", "default")
 
 
-def resolve(a, src):
+def resolve(a, src, studio_schema):
+    """(kind, target object). The key under targets: is Studio's own label (default, dev, ...)
+    and isn't used: take the only target, or the one saved in the studio target's schema."""
     kind = KINDS.get(str(a.get("type", "")).strip().lower())
     if not kind:
         raise SystemExit(f"{src}: unsupported artifact type {a.get('type')!r} "
                          f"(expected one of {', '.join(KINDS)}); add it to KINDS in ci/sync_studio.py")
-    targets = a.get("targets") or {}
-    key = next((k for k in TARGET_KEYS if k in targets), None)
-    if key is None and len(targets) == 1:
-        key = next(iter(targets))
-    if key is None or not (targets[key] or {}).get("object"):
-        raise SystemExit(f"{src}: no DEV target in {MANIFEST}; expected targets.dev.object or "
-                         f"targets.default.object, found {list(targets)}")
-    return kind, targets[key]["object"]
+    objects = [t["object"] for t in (a.get("targets") or {}).values() if (t or {}).get("object")]
+    if len(objects) > 1:
+        objects = [o for o in objects if o.upper().rsplit(".", 1)[0] == studio_schema.upper()]
+    if len(objects) != 1:
+        raise SystemExit(f"{src}: needs exactly one target object in {studio_schema} "
+                         f"(studio_target in ci/environments.yml) in {MANIFEST}")
+    return kind, objects[0]
 
 
 def git(*args):
@@ -170,21 +172,23 @@ def main():
         role=os.getenv("SNOWFLAKE_ROLE", "DCM_DEPLOYER"),
     )
     cur = conn.cursor()
+    studio = scope.studio_target()
+    studio_schema, suffix = scope.schema(studio), scope.env_suffix(studio)
     rows, warnings = [], []
     for a in todo:
         src = f"{CORTEX_DIR}/{a['path']}"
-        kind, target = resolve(a, src)
+        kind, target = resolve(a, src, studio_schema)
         with open(os.path.join(ROOT, src)) as f:
             yaml_text = f.read()
         try:
-            cur.execute(f"CALL {PROC}(%s, %s, %s)", (kind, yaml_text, target))
+            cur.execute(f"CALL {PROC}(%s, %s, %s, %s)", (kind, yaml_text, target, suffix))
         except snowflake.connector.errors.ProgrammingError as e:
             raise SystemExit(f"{src}: {e.msg}")
         out = json.loads(cur.fetchone()[0])
 
         if kind == "semantic_view":
             db, schema, name = out["target_object"].split(".")
-            templated = f"{db}.{re.sub(r'_DEV$', '', schema, flags=re.IGNORECASE)}{{{{env_suffix}}}}.{name}"
+            templated = f"{db}.{re.sub(re.escape(suffix) + '$', '', schema, flags=re.IGNORECASE)}{{{{env_suffix}}}}.{name}"
             dest, wrote = write_semantic_view(out["ddl"], templated, args.base, warnings)
         elif kind == "agent":
             name = out["target_object"].split(".")[-1]
