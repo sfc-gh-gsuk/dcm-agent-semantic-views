@@ -1,6 +1,7 @@
-"""Run every verified query (VQR) of every semantic view in DEV; fail on error or zero rows.
+"""Run every verified query (VQR) of every semantic view in a schema; fail on error or zero rows.
 
-Used by .github/workflows/pr.yml after the DEV deploy; also runnable locally:
+Used by .github/workflows/pr.yml after the PR deploy (--schema = the PR's clone); also runnable
+locally against the studio target:
     SNOWFLAKE_CONNECTION=default python ci/check_vqrs.py
 VQRs are read back from the deployed views (SYSTEM$READ_YAML_FROM_SEMANTIC_VIEW), so this
 tests what DCM actually deployed, not the repo text.
@@ -17,8 +18,9 @@ import scope
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--schema", default=scope.schema("DEV"))
+    p.add_argument("--schema", help="DB.SCHEMA to check (default: studio_target's schema)")
     args = p.parse_args()
+    args.schema = args.schema or scope.schema(scope.studio_target())
 
     conn = snowflake.connector.connect(
         connection_name=os.getenv("SNOWFLAKE_CONNECTION", "default"),

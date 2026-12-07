@@ -1,0 +1,41 @@
+# PR closed (merged or not) -> drop its clone schema <schema_base>_PR_<number> and the
+# per-PR DCM project that pr.yml created. Only names that ci/scope.py recognises as a
+# PR clone are dropped, never a branch target.
+name: PR - drop PR clone
+
+on:
+  pull_request:
+    types: [closed]
+
+concurrency:
+  group: dcm-studio        # don't drop a clone while pr.yml is still deploying into it
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+  SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+  SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+
+jobs:
+  drop-clone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/snow-setup
+
+      - name: Resolve PR scope (ci/environments.yml)
+        id: env
+        run: python ci/scope.py pr "${{ github.base_ref }}" "${{ github.event.number }}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Drop PR project and clone
+        if: steps.env.outputs.deploy == 'true'
+        env:
+          SCHEMA: ${{ steps.env.outputs.schema }}
+          PROJECT: ${{ steps.env.outputs.project }}
+        run: |
+          python -c "import sys; sys.path.insert(0, 'ci'); import scope; sys.exit(0 if scope.is_pr_schema('$SCHEMA') else 'refusing to drop $SCHEMA: not a PR clone')"
+          snow dcm drop "$PROJECT" -c ci --if-exists
+          snow sql -c ci -q "DROP SCHEMA IF EXISTS $SCHEMA"

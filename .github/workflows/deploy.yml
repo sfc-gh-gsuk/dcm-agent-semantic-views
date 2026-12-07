@@ -1,0 +1,75 @@
+# Push to a branch -> plan + deploy the target mapped to it in ci/environments.yml
+# (main -> PROD). Unmapped branches stop after the resolve job. The deploy job runs in the
+# GitHub environment from ci/environments.yml github_environments (PROD -> production);
+# give it required reviewers so a human approves before the deploy.
+name: Branch - DCM deploy mapped target
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: dcm-deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read      # look up the merged PR's labels
+
+env:
+  SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+  SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+  SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.env.outputs.deploy }}
+      target: ${{ steps.env.outputs.target }}
+      env_suffix: ${{ steps.env.outputs.env_suffix }}
+      github_environment: ${{ steps.env.outputs.github_environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pyyaml
+      - name: Resolve target (ci/environments.yml)
+        id: env
+        run: python ci/scope.py branch "${{ github.ref_name }}" | tee -a "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: resolve
+    if: needs.resolve.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.resolve.outputs.github_environment }}
+    env:
+      TARGET: ${{ needs.resolve.outputs.target }}
+      ENV_SUFFIX: ${{ needs.resolve.outputs.env_suffix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/snow-setup
+
+      - name: Plan ${{ needs.resolve.outputs.target }}
+        working-directory: dcm
+        run: snow dcm plan -c ci --target "$TARGET" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy ${{ needs.resolve.outputs.target }}
+        working-directory: dcm
+        run: snow dcm deploy -c ci --target "$TARGET" --alias "${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}"
+
+      - name: Post-deploy (seed data + eval questions)
+        run: snow sql -c ci -f dcm/post_deploy.sql -D "env_suffix=$ENV_SUFFIX"
+
+      - name: Agents (alter in place; recreate only with PR label force-recreate-agent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNOWFLAKE_CONNECTION: ci
+        run: |
+          labels=$(gh api "repos/${{ github.repository }}/commits/${GITHUB_SHA}/pulls" \
+            --jq '[.[].labels[].name] | join(",")' || true)
+          echo "Merged PR labels: ${labels:-none}"
+          flag=""
+          if [[ ",$labels," == *",force-recreate-agent,"* ]]; then flag="--force-recreate"; fi
+          python ci/deploy_agents.py --env-suffix="$ENV_SUFFIX" --comment "${GITHUB_REF_NAME}-${GITHUB_SHA::7}" $flag
